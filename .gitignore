@@ -1,0 +1,59 @@
+# === .gitignore for the stand-alone public DELSSOME repo ===
+# Differs from the dev .gitignore ONLY in the "Large binaries" section: here the
+# 10 data files in DATA_MANIFEST.txt ARE committed (they are hosted in this repo),
+# so they are NOT ignored. Runtime tmp/ caches are still ignored (they regenerate).
+
+# === Release prep / internal (do not ship) ===
+RELEASE_PREP.md
+temp_instructions.txt
+
+# === Deferred to a future release ===
+archive/
+replication/*
+!replication/config/
+!replication/README.md
+
+# === Runtime output / logs ===
+# NOTE: `logs/` matches a directory of that name ANYWHERE in the tree. Bundled
+# example *inputs* must therefore never be named `logs/` -- they would be silently
+# excluded from both release copies (the sync script ships git-tracked files only).
+# The individual-level example inputs use `staged_logs/` for exactly this reason.
+logs/
+params/
+finetuner_saves/
+predictor_saves/
+LLM_suggests/
+tmp_saves/
+benchmark_saves/
+sbi-logs/
+
+# Example outputs (generated at runtime)
+examples/output/
+examples/output_dl/
+examples/output_hopf/
+indiv_level/examples/outputs/
+indiv_level/examples/_maintainer_work/
+indiv_level/examples/tmp/
+unit_tests/output/
+
+# === Python ===
+__pycache__/
+*.py[cod]
+*$py.class
+
+# === Editor / OS ===
+.DS_Store
+*~
+*.swp
+.ipynb_checkpoints/
+
+# === Runtime figures / pickles ===
+*.png
+*.svg
+*.pkl
+
+# === Large binaries — COMMITTED in this repo (do NOT ignore) ===
+# pretrained_models/, data/bootstrap_mats/, the reference predictor_model.pth, and
+# the two indiv_level predictor.ckpt files are committed here so users need no
+# download step (see DATA_MANIFEST.txt). Only the per-run caches are ignored:
+indiv_level/examples/inputs/**/tmp/
