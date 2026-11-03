@@ -1,7 +1,7 @@
 # DELSSOME large-file manifest
 #
-# The files below are the release's large binaries (model weights, group-level .mat
-# matrices). They ARE committed in the stand-alone public repository
+# The files below are the release's large files -- model weights and group-level .mat
+# matrices. They ARE committed in the stand-alone public repository
 # (github.com/TianCZeng/DELSSOME), where this manifest simply documents them.
 #
 # They are NOT committed in the CBIG copy, whose pre-commit hook rejects any file
@@ -19,8 +19,8 @@
    1.0MB  data/bootstrap_mats/test.mat
 #
 # Individual-level pretrained cost predictor. Trained on real multi-dataset data, so
-# it only applies to DK68 with 10000 FCD-CDF bins. Already sanitised with
-# archive/CBIG_DELSSOME_sanitize_ckpt.py, which stripped the optimizer state (~2/3 of
-# the file) and the absolute paths PyTorch Lightning embeds in its ModelCheckpoint
-# callback state. Re-run that script on any replacement checkpoint before committing.
+# it only applies to DK68 with 10000 FCD-CDF bins. Already sanitised before release:
+# the optimizer state (~2/3 of the file) and the absolute paths PyTorch Lightning
+# embeds in its ModelCheckpoint callback state have been stripped.
    12MB   pretrained_models/indiv_level/pFIC_DK68_predictor.ckpt
+

@@ -85,6 +85,9 @@ def train_helper(config, emp_stats, train_save_dir, num_epochs,
                  next_epoch, seed=None, other_parameterization=None):
     """Try CMA-ES up to ``opportunities`` times before giving up.
 
+    With ``seed`` given, only the first attempt uses it; each retry draws a new
+    one, since the same seed would repeat the same failed run.
+
     Returns the trainer's exit state:
       * 0 — success;
       * 1 — could not initialise CMA-ES (too few valid candidates at startup);
@@ -92,13 +95,17 @@ def train_helper(config, emp_stats, train_save_dir, num_epochs,
     """
     state = 1
     for i in range(opportunities):
+        attempt_seed = seed
+        if seed is not None and i > 0:
+            attempt_seed = np.random.randint(0, 1000000000000)
+            print(f"Seed {seed} failed; retrying with new seed {attempt_seed}.")
         mfm_trainer = CmaesTrainer(
             config=config, emp_stats=emp_stats,
             train_save_dir=train_save_dir, num_epochs=num_epochs,
             dl_epoch_range=dl_epoch_range, euler_epoch_range=euler_epoch_range,
             other_parameterization=other_parameterization,
         )
-        state = mfm_trainer.train(seed=seed, next_epoch=next_epoch)
+        state = mfm_trainer.train(seed=attempt_seed, next_epoch=next_epoch)
         if state == 0:
             break
         if state == 1:
@@ -470,7 +477,8 @@ class CmaesTrainer(ModelOptimizer):
         multivariate_normal = td.MultivariateNormal(mean, cov)
         valid_count = 0
         total_count = 0
-        total_threshold = 20000 * self.param_sets
+        # 6,000,000 draws. Some participants need more than 2,000,000 at an epoch.
+        total_threshold = 60000 * self.param_sets
         sampled_params = torch.zeros(self.param_coef_dim, self.param_sets)
         sampled_parameters = torch.zeros(self.parameter_dim, self.param_sets)
 

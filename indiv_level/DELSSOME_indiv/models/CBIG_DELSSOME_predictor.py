@@ -29,8 +29,6 @@ from torch import nn, optim
 from lightning import LightningModule
 from torchmetrics.regression import PearsonCorrCoef
 
-from DELSSOME_indiv.CBIG_constants import ALL_TRAIN_DS
-
 
 # --------------------------------------------------------------------------- #
 # Utilities
@@ -44,6 +42,37 @@ def get_log_hparams(hparams: dict) -> dict:
         else:
             log_hparams[key] = value
     return log_hparams
+
+
+def resolve_hparam(model_hparams, key, optuna_trial, default, suggest):
+    """Settle one hyper-parameter: the caller's value, a search suggestion, or the default.
+
+    Precedence is caller > Optuna > default. A key the caller pinned is returned untouched
+    and **no suggestion is drawn for it**, so the search covers only what was left open.
+
+    This exists because the obvious spelling is wrong::
+
+        model_hparams.get(key, optuna_trial.suggest_int(key, ...))   # DON'T
+
+    Python evaluates that default eagerly, so the suggestion is drawn and registered with
+    the trial even when the key is already present. The model then uses the caller's value
+    while Optuna reports, and models, its own -- the run silently disagrees with its own log.
+
+    Args:
+        model_hparams (dict): values the caller pinned.
+        key (str): the hyper-parameter's name.
+        optuna_trial: the trial to draw from, or None outside a search.
+        default: value used when there is no caller value and no trial.
+        suggest (callable): ``trial -> value``, called only when a draw is actually needed.
+
+    Returns:
+        The settled value.
+    """
+    if key in model_hparams:
+        return model_hparams[key]
+    if optuna_trial is None:
+        return default
+    return suggest(optuna_trial)
 
 
 class MLP(nn.Module):
@@ -181,16 +210,12 @@ class LossPredictorMfm(LossPredictor):
 
     def _init_hparams(self, optuna_trial, model_hparams=None):
         # Optimisation
-        model_hparams["lr"] = model_hparams.get(
-            "lr",
-            1e-3 if optuna_trial is None
-            else optuna_trial.suggest_float("lr", 1e-5, 1e-1, log=True),
-        )
-        model_hparams["exp_lr_gamma"] = model_hparams.get(
-            "exp_lr_gamma",
-            0.98 if optuna_trial is None
-            else optuna_trial.suggest_float("exp_lr_gamma", 0.9, 0.99),
-        )
+        model_hparams["lr"] = resolve_hparam(
+            model_hparams, "lr", optuna_trial, 1e-3,
+            lambda t: t.suggest_float("lr", 1e-5, 1e-1, log=True))
+        model_hparams["exp_lr_gamma"] = resolve_hparam(
+            model_hparams, "exp_lr_gamma", optuna_trial, 0.98,
+            lambda t: t.suggest_float("exp_lr_gamma", 0.9, 0.99))
 
         # IO dims (not tuned, but configurable so the same code works on
         # different parcellations / FCD bin counts).
@@ -202,11 +227,9 @@ class LossPredictorMfm(LossPredictor):
         model_hparams.setdefault("fcd_score_out_dim", 1)
 
         # Architecture
-        model_hparams["last_dim"] = model_hparams.get(
-            "last_dim",
-            111 if optuna_trial is None
-            else optuna_trial.suggest_int("last_dim", 64, 256),
-        )
+        model_hparams["last_dim"] = resolve_hparam(
+            model_hparams, "last_dim", optuna_trial, 111,
+            lambda t: t.suggest_int("last_dim", 64, 256))
 
         # Per-modality MLP depths and widths.
         for prefix, default_dim, lower, upper in [
@@ -217,22 +240,23 @@ class LossPredictorMfm(LossPredictor):
         ]:
             n_key = f"{prefix}_n_layers"
             dims_key = f"{prefix}_hidden_dims"
-            model_hparams[n_key] = model_hparams.get(
-                n_key,
-                1 if optuna_trial is None
-                else optuna_trial.suggest_int(n_key, 1, 4),
-            )
-            hidden_dims = []
-            for i in range(model_hparams[n_key]):
-                if optuna_trial is None:
-                    hidden_dims.append(default_dim)
-                else:
-                    hidden_dims.append(
-                        optuna_trial.suggest_int(
-                            f"{prefix}_hidden_dim_layer_{i}", lower, upper
+            model_hparams[n_key] = resolve_hparam(
+                model_hparams, n_key, optuna_trial, 1,
+                lambda t, k=n_key: t.suggest_int(k, 1, 4))
+            # Only draw the per-layer widths when the widths themselves are not pinned;
+            # drawing them and discarding them would pollute the trial's parameters.
+            if dims_key not in model_hparams:
+                hidden_dims = []
+                for i in range(model_hparams[n_key]):
+                    if optuna_trial is None:
+                        hidden_dims.append(default_dim)
+                    else:
+                        hidden_dims.append(
+                            optuna_trial.suggest_int(
+                                f"{prefix}_hidden_dim_layer_{i}", lower, upper
+                            )
                         )
-                    )
-            model_hparams[dims_key] = model_hparams.get(dims_key, hidden_dims)
+                model_hparams[dims_key] = hidden_dims
 
     def _build_branch(self, in_features, n_layers, hidden_dims, last_dim,
                       use_layer_norm):
@@ -328,10 +352,13 @@ class LossPredictorMfm(LossPredictor):
         y_hat = np.concatenate(self.all_y_hat, axis=0)
         y = np.concatenate(self.all_y, axis=0)
         ds_indices = np.concatenate(self.all_ds_indices, axis=0)
+        # ds_idx is the dataset's position in the DataModule's ds_names. Without a
+        # DataModule (plain dataloaders) the names are unknown, so keep the index.
+        datamodule = getattr(self.trainer, "datamodule", None)
+        ds_names = datamodule.hparams.ds_names if datamodule is not None else None
         # Dump (ground-truth, prediction) tables for diagnostic plots.
         df = pd.DataFrame({
-            "ds_name": [ALL_TRAIN_DS[idx] if idx < len(ALL_TRAIN_DS) else str(idx)
-                        for idx in ds_indices],
+            "ds_name": [ds_names[idx] if ds_names else str(idx) for idx in ds_indices],
             "ds_indices": ds_indices,
             "total_loss": np.sum(y, axis=1),
             "corr_loss": y[:, 0],
@@ -369,16 +396,12 @@ class MulModLossPredictorMfm(LossPredictorMfm):
 
     def _init_hparams(self, optuna_trial, model_hparams=None):
         # Optimisation
-        model_hparams["lr"] = model_hparams.get(
-            "lr",
-            1e-3 if optuna_trial is None
-            else optuna_trial.suggest_float("lr", 1e-5, 1e-1, log=True),
-        )
-        model_hparams["exp_lr_gamma"] = model_hparams.get(
-            "exp_lr_gamma",
-            0.98 if optuna_trial is None
-            else optuna_trial.suggest_float("exp_lr_gamma", 0.9, 0.99),
-        )
+        model_hparams["lr"] = resolve_hparam(
+            model_hparams, "lr", optuna_trial, 1e-3,
+            lambda t: t.suggest_float("lr", 1e-5, 1e-1, log=True))
+        model_hparams["exp_lr_gamma"] = resolve_hparam(
+            model_hparams, "exp_lr_gamma", optuna_trial, 0.98,
+            lambda t: t.suggest_float("exp_lr_gamma", 0.9, 0.99))
 
         # Architecture (defaults match the released checkpoint)
         model_hparams.setdefault("n_regions", 68)
@@ -387,36 +410,30 @@ class MulModLossPredictorMfm(LossPredictorMfm):
         model_hparams.setdefault("fc_score_out_dim", 2)
         model_hparams.setdefault("fcd_score_out_dim", 1)
 
-        model_hparams["d"] = model_hparams.get(
-            "d",
-            64 if optuna_trial is None
-            else optuna_trial.suggest_categorical("d", [32, 64, 128, 256]),
-        )
-        model_hparams["transformer_layers"] = model_hparams.get(
-            "transformer_layers",
-            4 if optuna_trial is None
-            else optuna_trial.suggest_int("transformer_layers", 2, 8),
-        )
-        model_hparams["transformer_heads"] = model_hparams.get(
-            "transformer_heads",
-            8 if optuna_trial is None
-            else optuna_trial.suggest_categorical("transformer_heads", [4, 8, 16]),
-        )
-        model_hparams["mlp_n_layers"] = model_hparams.get(
-            "mlp_n_layers",
-            1 if optuna_trial is None
-            else optuna_trial.suggest_int("mlp_n_layers", 0, 3),
-        )
+        model_hparams["d"] = resolve_hparam(
+            model_hparams, "d", optuna_trial, 64,
+            lambda t: t.suggest_categorical("d", [32, 64, 128, 256]))
+        model_hparams["transformer_layers"] = resolve_hparam(
+            model_hparams, "transformer_layers", optuna_trial, 4,
+            lambda t: t.suggest_int("transformer_layers", 2, 8))
+        model_hparams["transformer_heads"] = resolve_hparam(
+            model_hparams, "transformer_heads", optuna_trial, 8,
+            lambda t: t.suggest_categorical("transformer_heads", [4, 8, 16]))
+        model_hparams["mlp_n_layers"] = resolve_hparam(
+            model_hparams, "mlp_n_layers", optuna_trial, 1,
+            lambda t: t.suggest_int("mlp_n_layers", 0, 3))
 
-        mlp_hidden = []
-        for i in range(model_hparams["mlp_n_layers"]):
-            if optuna_trial is None:
-                mlp_hidden.append(64)
-            else:
-                mlp_hidden.append(
-                    optuna_trial.suggest_int(f"mlp_hidden_dim_layer_{i}", 32, 256)
-                )
-        model_hparams["mlp_hidden"] = model_hparams.get("mlp_hidden", mlp_hidden)
+        # As above: only draw the widths when they are not already pinned.
+        if "mlp_hidden" not in model_hparams:
+            mlp_hidden = []
+            for i in range(model_hparams["mlp_n_layers"]):
+                if optuna_trial is None:
+                    mlp_hidden.append(64)
+                else:
+                    mlp_hidden.append(
+                        optuna_trial.suggest_int(f"mlp_hidden_dim_layer_{i}", 32, 256)
+                    )
+            model_hparams["mlp_hidden"] = mlp_hidden
 
         # Make sure d and heads are compatible.
         if model_hparams["d"] % 2 != 0:

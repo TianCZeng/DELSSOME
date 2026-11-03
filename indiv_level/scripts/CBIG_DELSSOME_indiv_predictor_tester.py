@@ -14,6 +14,7 @@ Example::
     python -m scripts.CBIG_DELSSOME_indiv_predictor_tester \\
         --ckpt-path <run_dir>/lightning_logs/version_0/checkpoints/last.ckpt \\
         --model-type pfic-indiv-pred-multimodal \\
+        --ds-names MYSTUDY \\
         --n-sample-per-phase train2_val2_test2
 """
 
@@ -43,8 +44,9 @@ def build_parser():
     p.add_argument("--n-sample-per-phase", default="train40_val20_test20")
     p.add_argument("--ds-names",
                    nargs="+",
-                   default=None,
-                   help="Datasets to evaluate on. Defaults to ALL_TRAIN_DS.")
+                   required=True,
+                   help="Datasets to evaluate on: folder names under DELSSOME_DATA_DIR "
+                   "and DELSSOME_LOG_DIR.")
     p.add_argument("--enable-progress-bar", action="store_true")
     return p
 

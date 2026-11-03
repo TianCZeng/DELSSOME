@@ -16,7 +16,8 @@ The data flow is:
      and emit one training sample per "child" (candidate parameter set):
         - **input**:  ``(ds_idx, params, sc_euler, emp_fc, fcd_dl, G)`` for the
           multimodal predictor or ``(ds_idx, param_vector, sc_dl, fc_dl, fcd_dl)``
-          for the MLP-only baseline.
+          for the MLP-only baseline. ``ds_idx`` is the dataset's position in
+          ``ds_names``; it labels the sample and is not a model input.
         - **target**: ``[corr_loss, l1_loss, ks_loss]``.
 
 * Training samples from different datasets and epochs are interleaved so each
@@ -35,7 +36,7 @@ import matplotlib.pyplot as plt
 from lightning import LightningDataModule
 from torch.utils.data import DataLoader, Dataset
 
-from DELSSOME_indiv.CBIG_constants import ALL_TRAIN_DS, LOG_DIR, TMP_DIR, get_ds_idx
+from DELSSOME_indiv.CBIG_constants import LOG_DIR, TMP_DIR
 from DELSSOME_indiv.CBIG_file_utils import (
     get_run_dir,
     get_stats,
@@ -85,7 +86,7 @@ class ParamDataset(Dataset):
 
     def __init__(self,
                  phase,
-                 ds_names=ALL_TRAIN_DS,
+                 ds_names,
                  group_type=None,
                  n_epochs=100,
                  overwrite_cache=False,
@@ -124,7 +125,8 @@ class ParamDataset(Dataset):
 
     def _collect_all_data(self, n_epochs):
         all_data, all_targets = {}, {}
-        for ds in self.ds_names:
+        for ds_idx, ds in enumerate(self.ds_names):
+            ds_idx = torch.tensor(ds_idx)
             sub_or_group_list = self._get_sub_or_group_list(ds)
             all_data[ds], all_targets[ds] = {}, {}
             for group_or_sub_id in sub_or_group_list:
@@ -134,7 +136,6 @@ class ParamDataset(Dataset):
                     with_myelin_gradient=False, with_dl_stats=True,
                     dtype=self.default_dtype,
                 )
-                ds_idx = torch.tensor(get_ds_idx(ds))
                 for epoch_idx in range(n_epochs):
                     all_data[ds].setdefault(epoch_idx, [])
                     all_targets[ds].setdefault(epoch_idx, [])
@@ -175,10 +176,7 @@ class ParamDataset(Dataset):
     # ----- caching --------------------------------------------------------- #
     @property
     def cache_path_prefix(self):
-        prefix = f"{self.phase}-"
-        if self.ds_names != ALL_TRAIN_DS:
-            prefix = f"{'_'.join(self.ds_names)}-{prefix}"
-        return prefix
+        return f"{'_'.join(self.ds_names)}-{self.phase}-"
 
     @property
     def cache_path_suffix(self):
@@ -211,7 +209,7 @@ class ParamDataset(Dataset):
 class DataModule(LightningDataModule):
     """Generic Lightning DataModule wrapper around a ``ParamDataset`` subclass."""
 
-    def __init__(self, is_trial_run=False, ds_names=ALL_TRAIN_DS,
+    def __init__(self, ds_names, is_trial_run=False,
                  group_type=None,
                  n_sample_per_phase=[{"train": 1, "val": 1, "test": 1}],
                  batch_size=256, num_workers=0):

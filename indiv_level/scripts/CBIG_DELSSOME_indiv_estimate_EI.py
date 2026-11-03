@@ -418,7 +418,8 @@ def build_parser():
     model.add_argument("--num-epochs", default=100, type=int,
                        help="CMA-ES epochs (100 candidates each).")
     model.add_argument("--seed", default=None, type=int,
-                       help="RNG seed. Set it for reproducible output.")
+                       help="RNG seed. Set it for reproducible output; a retry "
+                       "after a failed search draws a new one.")
     model.add_argument("--opportunities", default=10, type=int,
                        help="How many times to restart CMA-ES before giving up.")
     model.add_argument("--atlas", default="DK68",

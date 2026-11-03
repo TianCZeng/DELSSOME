@@ -1,23 +1,19 @@
 # === .gitignore for the stand-alone public DELSSOME repo ===
-# Differs from the dev .gitignore ONLY in the "Large binaries" section: here the
-# 10 data files in DATA_MANIFEST.txt ARE committed (they are hosted in this repo),
-# so they are NOT ignored. Runtime tmp/ caches are still ignored (they regenerate).
 
-# === Release prep / internal (do not ship) ===
-RELEASE_PREP.md
-temp_instructions.txt
-
-# === Deferred to a future release ===
-archive/
-replication/*
-!replication/config/
-!replication/README.md
+# Both replication suites ship their scripts, configs and seeds, but
+# never the directories that are local to whoever runs them: data/ (and the individual-level
+# cmaes/) are symlinks into the cohort holdings, all under Data Use Agreements, and
+# outputs/ is the many GB a full run writes, including cluster job logs.
+replication/group_level/data
+replication/group_level/outputs
+replication/indiv_level/data
+replication/indiv_level/data_published_split
+replication/indiv_level/cmaes
+replication/indiv_level/outputs
 
 # === Runtime output / logs ===
-# NOTE: `logs/` matches a directory of that name ANYWHERE in the tree. Bundled
-# example *inputs* must therefore never be named `logs/` -- they would be silently
-# excluded from both release copies (the sync script ships git-tracked files only).
-# The individual-level example inputs use `staged_logs/` for exactly this reason.
+# NOTE: `logs/` matches a directory of that name ANYWHERE in the tree, so no bundled
+# example *input* may ever be named `logs/` -- it would be silently untracked.
 logs/
 params/
 finetuner_saves/
@@ -28,12 +24,11 @@ benchmark_saves/
 sbi-logs/
 
 # Example outputs (generated at runtime)
-examples/output/
-examples/output_dl/
-examples/output_hopf/
-indiv_level/examples/outputs/
-indiv_level/examples/_maintainer_work/
-indiv_level/examples/tmp/
+examples/group_level/output/
+examples/indiv_level/output/
+# Default DELSSOME_DATA_DIR / DELSSOME_TMP_DIR of the individual-level tools (logs/ is covered above).
+indiv_level/data/
+indiv_level/tmp/
 unit_tests/output/
 
 # === Python ===
@@ -44,7 +39,9 @@ __pycache__/
 # === Editor / OS ===
 .DS_Store
 *~
-*.swp
+*.sw[a-p]
+# NFS keeps a deleted-but-still-open file (e.g. a vim swap file) as .nfsXXXX
+.nfs*
 .ipynb_checkpoints/
 
 # === Runtime figures / pickles ===
@@ -53,7 +50,5 @@ __pycache__/
 *.pkl
 
 # === Large binaries — COMMITTED in this repo (do NOT ignore) ===
-# pretrained_models/, data/bootstrap_mats/, the reference predictor_model.pth, and
-# the two indiv_level predictor.ckpt files are committed here so users need no
-# download step (see DATA_MANIFEST.txt). Only the per-run caches are ignored:
-indiv_level/examples/inputs/**/tmp/
+# The model weights and bootstrap .mat files listed in DATA_MANIFEST.txt are committed
+# here, so users need no download step. Nothing in this section is ignored.

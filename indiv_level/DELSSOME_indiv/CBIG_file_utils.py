@@ -18,11 +18,12 @@ The expected directory structure is:
 
     DATA_DIR/<ds>/FC/<atlas>/<sub_id>_bld00{0..6}.csv
     DATA_DIR/<ds>/FCD_cdf/<atlas>/<sub_id>_bld00{0..6}.csv
-    DATA_DIR/HCP-YA/pFIC_input/<atlas>/{SC_train_group_dl_ds, myelin, rsfc_gradient}.csv
     DATA_DIR/<ds>/demogr/demogr.csv
 
-Override ``DELSSOME_DATA_DIR`` / ``DELSSOME_LOG_DIR`` / ``DELSSOME_CONFIG_DIR``
-environment variables to point at your own data location.
+    GROUP_MAP_DIR/<atlas>/{SC, myelin, rsfc_gradient}.csv
+
+Override ``DELSSOME_DATA_DIR`` / ``DELSSOME_LOG_DIR`` / ``DELSSOME_CONFIG_DIR`` /
+``DELSSOME_GROUP_MAP_DIR`` environment variables to point at your own data location.
 """
 
 import configparser
@@ -36,7 +37,7 @@ from DELSSOME_indiv.CBIG_constants import (
     DATA_DIR,
     LOG_DIR,
     DEFAULT_DTYPE,
-    HCPYA_pFIC_INPUT,
+    GROUP_MAP_DIR,
     PREV_PHASE,
 )
 from DELSSOME_indiv.CBIG_FC_FCD_utils import fisher_average
@@ -300,11 +301,11 @@ def get_myelin(ds_name, group_or_sub_id, group_type, atlas="DK68",
                dtype=DEFAULT_DTYPE, path=None):
     """Load the regional myelin profile.
 
-    All datasets in the paper share the HCP-YA group myelin map, so ``ds_name``
-    and ``group_or_sub_id`` are accepted for signature symmetry but unused when
-    ``path`` is None. Pass ``path`` to supply your own N-by-1 CSV.
+    Defaults to the group map under ``GROUP_MAP_DIR``, shared by every participant, so
+    ``ds_name`` and ``group_or_sub_id`` are accepted for signature symmetry but unused
+    when ``path`` is None. Pass ``path`` to supply your own N-by-1 CSV.
     """
-    emp_myelin_path = path or os.path.join(HCPYA_pFIC_INPUT, atlas, "myelin.csv")
+    emp_myelin_path = path or os.path.join(GROUP_MAP_DIR, atlas, "myelin.csv")
     print("Loading myelin from:", emp_myelin_path)
     return load_matrix_csv(emp_myelin_path, dtype=dtype, what="myelin CSV")
 
@@ -313,10 +314,10 @@ def get_rsfc_gradient(ds_name, group_or_sub_id, group_type, atlas="DK68",
                       dtype=DEFAULT_DTYPE, path=None):
     """Load the regional RSFC-gradient profile.
 
-    Defaults to the HCP-YA group map shared by every dataset in the paper; pass
-    ``path`` to supply your own N-by-1 CSV.
+    Defaults to the group map under ``GROUP_MAP_DIR``, shared by every participant;
+    pass ``path`` to supply your own N-by-1 CSV.
     """
-    emp_path = path or os.path.join(HCPYA_pFIC_INPUT, atlas, "rsfc_gradient.csv")
+    emp_path = path or os.path.join(GROUP_MAP_DIR, atlas, "rsfc_gradient.csv")
     print("Loading rsfc gradient from:", emp_path)
     return load_matrix_csv(emp_path, dtype=dtype, what="RSFC-gradient CSV")
 
@@ -325,12 +326,10 @@ def get_sc_mat(ds_name, group_or_sub_id, group_type=None, atlas="DK68",
                dtype=DEFAULT_DTYPE, path=None):
     """Load the structural-connectivity matrix.
 
-    The paper uses the HCP-YA training-set group SC matrix for every subject,
-    since per-subject SC was not available across all 14 datasets. To use your
-    own (group or per-subject) SC, pass ``path`` — no source edit needed.
+    Defaults to the group SC under ``GROUP_MAP_DIR``, used for every participant. To
+    use your own (group or per-subject) SC, pass ``path`` — no source edit needed.
     """
-    emp_sc_mat_path = path or os.path.join(HCPYA_pFIC_INPUT, atlas,
-                                           "SC_train_group_dl_ds.csv")
+    emp_sc_mat_path = path or os.path.join(GROUP_MAP_DIR, atlas, "SC.csv")
     print("Loading SC from:", emp_sc_mat_path)
     return load_matrix_csv(emp_sc_mat_path, dtype=dtype, what="SC CSV")
 
@@ -457,8 +456,8 @@ def build_stats_from_paths(fc_path, fcd_cdf_path, sc_path=None,
       * Optional: ``sc_dl``, ``fc_dl``, ``fcd_dl`` (DL-friendly vectorised form).
 
     ``sc_path`` / ``myelin_path`` / ``gradient_path`` may be None, in which case
-    the bundled HCP-YA group maps under ``HCPYA_pFIC_INPUT`` are used — the same
-    behaviour as the paper. :func:`get_stats` resolves paths by the on-disk
+    the group maps under ``GROUP_MAP_DIR`` are used (by default the bundled HCP-YA
+    maps, as in the paper). :func:`get_stats` resolves paths by the on-disk
     naming convention and then delegates here, so both entry points produce
     byte-identical dicts.
     """

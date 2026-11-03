@@ -14,11 +14,18 @@ types used in the paper's individual-level pipeline are kept). The flow is:
 
 To save GPU/CPU on a laptop set ``n_trials=1`` and ``max_epochs`` to a small
 value; the paper's settings (50 trials, 15 epochs) need a GPU and about 65 hours.
+
+:func:`fit_fixed` is the way past that cost when the hyper-parameters are already
+known: it trains once with a given set and never opens a study. Reproducing a
+published predictor needs the search only if you doubt its result -- re-training from
+its reported hyper-parameters is one fit, not fifty.
 """
 
+import glob
 import os
 from pathlib import Path
 import pickle
+import re
 import warnings
 
 import torch
@@ -93,8 +100,11 @@ def get_study(save_dir, seed):
 # Per-trial objective
 # --------------------------------------------------------------------------- #
 def objective(model_cls, trial, datamodule, save_dir, max_epochs,
-              is_trial_run=False, enable_progress_bar=False):
-    model = model_cls(optuna_trial=trial)
+              is_trial_run=False, enable_progress_bar=False, model_hparams=None):
+    # A fresh copy per trial. ``_init_hparams`` writes its choices back into the mapping
+    # it is handed, so a shared dict would pin every later trial to the first trial's
+    # suggestions -- the search would run, and silently explore nothing.
+    model = model_cls(optuna_trial=trial, model_hparams=dict(model_hparams or {}))
     # ``torch.compile`` gives ~10-20% speed-up but requires PyTorch 2.x; comment
     # out if it causes trouble on older versions.
     model = torch.compile(model)
@@ -157,27 +167,116 @@ def model_type_to_target(model_type):
 
 
 # --------------------------------------------------------------------------- #
+# Checkpoint discovery
+# --------------------------------------------------------------------------- #
+def find_best_checkpoint(save_dir):
+    """Path of the lowest-validation-loss checkpoint under ``save_dir``, or ``None``.
+
+    Both :func:`tune` and :func:`fit_fixed` write their checkpoints to
+    ``save_dir/lightning_logs/version_<k>/checkpoints/`` with the validation loss in the
+    filename, alongside a ``-last-`` copy of the final epoch. Only the former are
+    candidates: the last epoch is not necessarily the best one, and picking it would
+    quietly report a worse predictor than the run actually produced.
+    """
+    best_path, best_loss = None, None
+    pattern = os.path.join(save_dir, "lightning_logs", "version_*",
+                           "checkpoints", "*.ckpt")
+    for path in sorted(glob.glob(pattern)):
+        name = os.path.basename(path)
+        if "-last-" in name:
+            continue
+        match = re.search(r"val_loss=([0-9.eE+-]+)\.ckpt$", name)
+        if match is None:
+            continue
+        loss = float(match.group(1))
+        if best_loss is None or loss < best_loss:
+            best_path, best_loss = path, loss
+    return best_path
+
+
+# --------------------------------------------------------------------------- #
 # Tune + Test entry points
 # --------------------------------------------------------------------------- #
-def tune(model_type, max_epochs, n_trials, timeout, save_dir, seed,
-         batch_size=4096, num_workers=0, is_trial_run=False,
-         n_sample_per_phase=None, ds_names=None,
-         enable_progress_bar=False, vis_study=True):
-    """Run an Optuna study on top of Lightning trainer.fit."""
+def _setup_datamodule(model_type, is_trial_run, n_sample_per_phase, batch_size,
+                      num_workers, ds_names):
+    """Build and set up the DataModule / model class pair both entry points need."""
     n_sample_per_phase = n_sample_per_phase or [{"train": 1, "val": 1, "test": 1}]
-    extra = {} if ds_names is None else {"ds_names": ds_names}
     datamodule, model_cls = get_data_and_model_cls(
         model_type=model_type, is_trial_run=is_trial_run,
         n_sample_per_phase=n_sample_per_phase,
         batch_size=batch_size, num_workers=num_workers,
-        **extra,
+        ds_names=ds_names,
     )
     datamodule.setup("fit")
+    return datamodule, model_cls
+
+
+def fit_fixed(model_type, max_epochs, save_dir, model_hparams, ds_names,
+              batch_size=4096, num_workers=0, is_trial_run=False,
+              n_sample_per_phase=None,
+              enable_progress_bar=False):
+    """Train once with a fixed set of hyper-parameters, with no Optuna search.
+
+    Finding good hyper-parameters costs a search; re-training from ones already found
+    costs a single fit. The paper's individual-level predictor took 50 Optuna trials
+    (~65 h on one RTX 3090) to arrive at its settings, so replicating it from those
+    settings should not repeat the search -- see
+    ``replication/indiv_level/README.md`` section 3.1.
+
+    Writes the same ``lightning_logs/version_<k>/checkpoints/`` layout :func:`tune`
+    does, so :func:`test` and ``CBIG_DELSSOME_indiv_predictor_tester`` consume the
+    result of either identically.
+
+    Args:
+        model_hparams (dict): hyper-parameters used verbatim. Any key absent here falls
+            back to the model's own default (see ``_init_hparams``), never to a random
+            draw -- with ``optuna_trial=None`` there is nothing to draw from.
+
+    Returns:
+        tuple: ``(best validation loss, path of the best checkpoint or None)``.
+    """
+    datamodule, model_cls = _setup_datamodule(
+        model_type, is_trial_run, n_sample_per_phase, batch_size, num_workers, ds_names)
+    print(f"batch_size for DataModule: {datamodule.hparams.batch_size}")
+    print("Training once with fixed hyper-parameters (no Optuna search):")
+    for key, value in sorted(model_hparams.items()):
+        print(f"    {key}: {value}")
+
+    model = model_cls(optuna_trial=None, model_hparams=dict(model_hparams or {}))
+    model = torch.compile(model)
+    train_loader = datamodule.train_dataloader()
+    trainer = get_trainer(trial=None, save_dir=save_dir, max_epochs=max_epochs,
+                          is_trial_run=is_trial_run,
+                          n_train_batches=len(train_loader),
+                          enable_progress_bar=enable_progress_bar)
+    trainer.fit(
+        model,
+        train_dataloaders=train_loader,
+        val_dataloaders=datamodule.val_dataloader(),
+    )
+    val_loss = trainer.callback_metrics["val_loss/total_loss"].item()
+    print(f"Best validation loss: {val_loss}")
+    return val_loss, find_best_checkpoint(save_dir)
+
+
+def tune(model_type, max_epochs, n_trials, timeout, save_dir, seed, ds_names,
+         batch_size=4096, num_workers=0, is_trial_run=False,
+         n_sample_per_phase=None,
+         enable_progress_bar=False, vis_study=True, model_hparams=None):
+    """Run an Optuna study on top of Lightning trainer.fit.
+
+    ``model_hparams`` pins the keys it names for every trial; the search then covers only
+    the remaining ones. Pass all of them and nothing is left to search -- use
+    :func:`fit_fixed` for that instead, which skips the study machinery entirely.
+    """
+    datamodule, model_cls = _setup_datamodule(
+        model_type, is_trial_run, n_sample_per_phase, batch_size, num_workers, ds_names)
     study = get_study(save_dir, seed)
     print(f"batch_size for DataModule: {datamodule.hparams.batch_size}")
     study.optimize(
         lambda trial: objective(model_cls, trial, datamodule, save_dir,
-                                max_epochs, is_trial_run, enable_progress_bar),
+                                max_epochs, is_trial_run, enable_progress_bar,
+                                model_hparams),
         n_trials=n_trials,
         timeout=timeout,
         catch=[torch.cuda.OutOfMemoryError],
@@ -278,19 +377,21 @@ def get_trainer_callbacks(trial):
     return callbacks
 
 
-def test(model, model_type, save_dir,
+def test(model, model_type, save_dir, ds_names,
          batch_size=4096, num_workers=0,
          is_trial_run=False,
-         n_sample_per_phase=None, ds_names=None,
+         n_sample_per_phase=None,
          enable_progress_bar=False):
     """Load a trained checkpoint (or a model instance) and run ``trainer.test``."""
     n_sample_per_phase = n_sample_per_phase or [{"train": 1, "val": 1, "test": 1}]
-    extra = {} if ds_names is None else {"ds_names": ds_names}
+    # Deliberately not routed through ``_setup_datamodule``: that calls ``setup("fit")``,
+    # which would build the train and validation caches (tens of GiB) for a run that only
+    # ever touches the test split. ``trainer.test`` sets up the test split by itself.
     datamodule, model_cls = get_data_and_model_cls(
         model_type=model_type, is_trial_run=is_trial_run,
         n_sample_per_phase=n_sample_per_phase,
         batch_size=batch_size, num_workers=num_workers,
-        **extra,
+        ds_names=ds_names,
     )
     if isinstance(model, str):
         model = model_cls.load_from_checkpoint(model)
