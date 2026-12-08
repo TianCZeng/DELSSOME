@@ -298,9 +298,8 @@ def estimate_ei(args):
         os.makedirs(path, exist_ok=True)
     write_run_config(config, out_dir)
 
-    # One emp_stats for all three stages. The DL-vectorised fields are only read
-    # by the training stage, so carrying them through is harmless and saves
-    # re-reading the CSVs twice.
+    # Read the empirical data once for all three stages.
+    use_delssome = args.delssome_ckpt is not None
     emp_stats = build_stats_from_paths(
         fc_path=args.fc,
         fcd_cdf_path=args.fcd_cdf,
@@ -311,9 +310,8 @@ def estimate_ei(args):
         group_or_sub_id=args.subject_id,
         atlas=args.atlas,
         with_myelin_gradient=True,
-        with_dl_stats=True,
+        with_dl_stats=use_delssome,
     )
-    use_delssome = args.delssome_ckpt is not None
     if use_delssome:
         emp_stats["delssome_ckpt"] = args.delssome_ckpt
 

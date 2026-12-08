@@ -4,9 +4,6 @@
 """
 Optuna + Lightning plumbing for training the DELSSOME cost predictor.
 
-This is a slimmed-down port of ``utils/dl_train_utils.py`` (only the model
-types used in the paper's individual-level pipeline are kept). The flow is:
-
 1. :func:`tune` builds an Optuna study, picks hyper-parameters per trial, and
    for each trial wires up a ``LightningDataModule`` and a ``LightningModule``.
 2. Each trial runs ``Trainer.fit`` (up to ``max_epochs``) and returns the best
@@ -29,7 +26,6 @@ import re
 import warnings
 
 import torch
-from torch import nn  # noqa: F401 — useful in user customisations
 import optuna
 from optuna.samplers import TPESampler
 from optuna.trial import TrialState
@@ -41,12 +37,11 @@ from lightning import Trainer
 from lightning.pytorch.callbacks import ModelCheckpoint, LearningRateMonitor
 from lightning.pytorch.loggers import TensorBoardLogger
 
-from DELSSOME_indiv.datasets.CBIG_dl_dataset import (
-    IndivPredDataModule, IndivMulModPredDm2014,
-)
-from DELSSOME_indiv.models.CBIG_DELSSOME_predictor import (
-    LossPredictorMfm, MulModLossPredictorMfm,
-)
+from DELSSOME_indiv.datasets.CBIG_dl_dataset import IndivMulModPredDm2014
+from DELSSOME_indiv.models.CBIG_DELSSOME_predictor import MulModLossPredictorMfm
+
+
+PREDICTOR_MODEL_TYPE = "pfic-indiv-pred-multimodal"
 
 
 # --------------------------------------------------------------------------- #
@@ -126,42 +121,22 @@ def objective(model_cls, trial, datamodule, save_dir, max_epochs,
 # --------------------------------------------------------------------------- #
 def get_data_and_model_cls(model_type, is_trial_run=False,
                            n_sample_per_phase=None, **kwargs):
-    """Return ``(DataModule_instance, LightningModule_class)`` for ``model_type``.
-
-    Supported ``model_type`` values:
-
-    * ``"pfic-indiv-pred-multimodal"``  — default; transformer DELSSOME
-      predictor used for the paper's individual-level results.
-    * ``"pfic-indiv-pred"``             — MLP-only baseline.
-    """
-    n_sample_per_phase = n_sample_per_phase or [{"train": 1, "val": 1, "test": 1}]
-    if model_type == "pfic-indiv-pred-multimodal":
-        datamodule = IndivMulModPredDm2014(
-            is_trial_run=is_trial_run,
-            n_sample_per_phase=n_sample_per_phase,
-            **kwargs,
-        )
-        model_cls = MulModLossPredictorMfm
-    elif model_type == "pfic-indiv-pred":
-        datamodule = IndivPredDataModule(
-            is_trial_run=is_trial_run,
-            n_sample_per_phase=n_sample_per_phase,
-            **kwargs,
-        )
-        model_cls = LossPredictorMfm
-    else:
-        raise ValueError(
-            f"model_type {model_type!r} is not implemented in the public release "
-            f"(use 'pfic-indiv-pred-multimodal' or 'pfic-indiv-pred')."
-        )
+    """Return the data module and model class for the individual-level predictor."""
+    if model_type != PREDICTOR_MODEL_TYPE:
+        raise ValueError(f"Unknown model_type {model_type!r}. Use {PREDICTOR_MODEL_TYPE!r}.")
+    datamodule = IndivMulModPredDm2014(
+        is_trial_run=is_trial_run,
+        n_sample_per_phase=n_sample_per_phase or [{"train": 1, "val": 1, "test": 1}],
+        **kwargs,
+    )
     print(f"Using DataModule: {datamodule.__class__.__name__} "
-          f"and Model: {model_cls.__name__} for model_type: {model_type}")
-    return datamodule, model_cls
+          f"and Model: {MulModLossPredictorMfm.__name__} for model_type: {model_type}")
+    return datamodule, MulModLossPredictorMfm
 
 
 def model_type_to_target(model_type):
     """Map a ``model_type`` to the log-directory ``target`` used by the runner."""
-    if model_type in ("pfic-indiv-pred", "pfic-indiv-pred-multimodal"):
+    if model_type == PREDICTOR_MODEL_TYPE:
         return "train_indiv_DELSSOME-pfic"
     raise ValueError(f"model_type {model_type!r} is not implemented.")
 
@@ -217,11 +192,9 @@ def fit_fixed(model_type, max_epochs, save_dir, model_hparams, ds_names,
               enable_progress_bar=False):
     """Train once with a fixed set of hyper-parameters, with no Optuna search.
 
-    Finding good hyper-parameters costs a search; re-training from ones already found
-    costs a single fit. The paper's individual-level predictor took 50 Optuna trials
-    (~65 h on one RTX 3090) to arrive at its settings, so replicating it from those
-    settings should not repeat the search -- see
-    ``replication/indiv_level/README.md`` section 3.1.
+    The released settings came from 50 Optuna trials (~65 h on one RTX 3090).
+    To retrain from those settings, see the cost predictor instructions in
+    ``replication/indiv_level/README.md``.
 
     Writes the same ``lightning_logs/version_<k>/checkpoints/`` layout :func:`tune`
     does, so :func:`test` and ``CBIG_DELSSOME_indiv_predictor_tester`` consume the

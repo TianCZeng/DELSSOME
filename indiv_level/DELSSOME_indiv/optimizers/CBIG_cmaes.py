@@ -34,7 +34,6 @@ import os
 import datetime
 
 import numpy as np
-import pandas as pd
 import torch
 import torch.distributions as td
 
@@ -45,36 +44,7 @@ from DELSSOME_indiv.CBIG_constants import PREV_PHASE
 from DELSSOME_indiv.CBIG_file_utils import (
     get_best_params_file_path, get_train_epoch_file_path,
 )
-from DELSSOME_indiv.CBIG_misc_utils import (
-    parameterize_myelin_rsfc,  # noqa: F401
-    set_torch_default,
-)
-
-
-def csv2tensor(csv_path):
-    """Load a 2D CSV as a torch double tensor (no header / index)."""
-    content = pd.read_csv(csv_path, header=None, index_col=False)
-    return torch.as_tensor(np.array(content), dtype=torch.double)
-
-
-def select_best_parameter_from_savedict(save_dict):
-    """Return the lowest-total-loss parameter from a CMA-ES save dict."""
-    if "corr_loss" in save_dict:
-        total_loss = save_dict["corr_loss"] + save_dict["L1_loss"] + save_dict["ks_loss"]
-    elif "pred_loss" in save_dict:
-        total_loss = torch.sum(save_dict["pred_loss"], dim=1)
-    elif "FC_FCD_loss" in save_dict:
-        total_loss = torch.sum(save_dict["FC_FCD_loss"], dim=1)
-    else:
-        raise Exception("Save dict has neither 'corr_loss' nor 'pred_loss'.")
-
-    index_in_valid = torch.argmin(total_loss)
-    index_min = save_dict["valid_param_indices"][index_in_valid]
-    if "parameter" in save_dict:
-        return save_dict["parameter"][:, index_min]
-    if "param_coef" in save_dict:
-        return parameterize_myelin_rsfc(save_dict["param_coef"][:, index_min])
-    raise Exception("Save dict has neither 'parameter' nor 'param_coef'.")
+from DELSSOME_indiv.CBIG_misc_utils import set_torch_default
 
 
 # --------------------------------------------------------------------------- #
@@ -166,10 +136,6 @@ class ModelOptimizer:
         self.fc_euler = emp_stats["emp_fc"]
         self.fcd_cdf_euler = emp_stats["emp_fcd_cdf"]
 
-        if self.phase == "train":
-            self.sc_dl = emp_stats["sc_dl"]
-            self.fc_dl = emp_stats["fc_dl"]
-            self.fcd_dl = emp_stats["fcd_dl"]
         print(self.post_init_message)
 
     @property
@@ -390,7 +356,6 @@ class CmaesTrainer(ModelOptimizer):
         print(f"Successfully sampled {param_coef_k.shape[1]} parameters.", flush=True)
 
         if k in self.dl_epoch_range:
-            # DELSSOME evaluation (Section 2.3 of the paper).
             save_sim_res = self.dynamic_model_cls.sim_n_get_losses_dl(
                 dl_models=self.dl_models, param_vectors=parameter_k,
                 emp_stats=self.emp_stats, sort_param_vectors=False,

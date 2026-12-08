@@ -2,7 +2,7 @@
 
 ## References
 
-Zeng, T., Tian, F., Zhang, S., Li, X., Tan, A. P., Larsen, B., ... & Yeo, B. T. T. (2026). [Optimizing Biophysical Large-Scale Brain Circuit Models With Deep Neural Networks](https://www.biorxiv.org/content/10.1101/2025.04.07.647497v3). _Nature Methods_.
+Zeng, T., Tian, F., Zhang, S., Li, X., Tan, A. P., Larsen, B., ... & Yeo, B. T. T. (2026). [Optimizing biophysical large-scale brain circuit models with deep neural networks](https://www.nature.com/articles/s41592-026-03292-7). _Nature Methods_.
 
 The circuit models implemented here (see [Supported circuit models](#supported-circuit-models)):
 

@@ -1,24 +1,7 @@
 # Written by Fang Tian, Tianchu Zeng and CBIG under MIT license:
 # https://github.com/ThomasYeoLab/CBIG/blob/master/LICENSE.md
 
-"""
-DELSSOME cost-predictor neural-network architectures.
-
-The model that DELSSOME CMA-ES uses in this release is
-:class:`MulModLossPredictorMfm` — the multimodal (params + SC + FC + FCD-PDF)
-transformer-based predictor described in Fig. 9 of Zeng et al., 2026.
-
-The class hierarchy is:
-
-    LossPredictor (LightningModule, abstract)
-        └─ LossPredictorMfm (defines MLP-only "fc/sc/fcd/param" embeddings,
-                             still used by some baselines/tests)
-              └─ MulModLossPredictorMfm   (transformer architecture; Fig. 9)
-
-We keep the older MLP-only :class:`LossPredictorMfm` because it is the natural
-fall-back when one wants to retrain without transformers, and it shares the
-training/evaluation plumbing with the transformer model.
-"""
+"""Predict FC and FCD costs from FIC parameters and empirical SC, FC and FCD-PDF."""
 
 import os
 import numpy as np
@@ -93,7 +76,7 @@ class MLP(nn.Module):
 
 
 # --------------------------------------------------------------------------- #
-# Per-modality embedders (Fig. 9 of the paper)
+# Per-modality embedders
 # --------------------------------------------------------------------------- #
 class ParamEmbedder(nn.Module):
     """Embed FIC parameters per region.  ``(B, R, d_param) -> (B, R, d//2)``."""
@@ -164,7 +147,7 @@ class FCDPDFEmbedder(nn.Module):
 # Base LightningModule for FC+FCD cost predictors
 # --------------------------------------------------------------------------- #
 class LossPredictor(LightningModule):
-    """Abstract base — subclasses implement ``_init_hparams`` and ``_init_models``."""
+    """Training and evaluation for predictors that return three FC and FCD costs."""
 
     def __init__(self,
                  optuna_trial: optuna.Trial | None = None,
@@ -191,131 +174,12 @@ class LossPredictor(LightningModule):
         raise NotImplementedError
 
     def _init_metrics(self):
-        pass
-
-    def on_fit_start(self):
-        self.logger.log_hyperparams(get_log_hparams(self.hparams.model_hparams))
-
-
-# --------------------------------------------------------------------------- #
-# MLP-only cost predictor (kept for backwards compatibility / baselines)
-# --------------------------------------------------------------------------- #
-class LossPredictorMfm(LossPredictor):
-    """MLP-only DELSSOME cost predictor (param + SC + FC + FCD-PDF -> 3 costs).
-
-    Used as an Optuna-friendly baseline; the public release uses the
-    transformer-based :class:`MulModLossPredictorMfm` (overrides ``_init_models``
-    and ``_init_hparams``).
-    """
-
-    def _init_hparams(self, optuna_trial, model_hparams=None):
-        # Optimisation
-        model_hparams["lr"] = resolve_hparam(
-            model_hparams, "lr", optuna_trial, 1e-3,
-            lambda t: t.suggest_float("lr", 1e-5, 1e-1, log=True))
-        model_hparams["exp_lr_gamma"] = resolve_hparam(
-            model_hparams, "exp_lr_gamma", optuna_trial, 0.98,
-            lambda t: t.suggest_float("exp_lr_gamma", 0.9, 0.99))
-
-        # IO dims (not tuned, but configurable so the same code works on
-        # different parcellations / FCD bin counts).
-        model_hparams.setdefault("param_input_dim", 205)
-        model_hparams.setdefault("sc_input_dim", 2278)
-        model_hparams.setdefault("fc_input_dim", 2278)
-        model_hparams.setdefault("fcd_input_dim", 10000)
-        model_hparams.setdefault("fc_score_out_dim", 2)
-        model_hparams.setdefault("fcd_score_out_dim", 1)
-
-        # Architecture
-        model_hparams["last_dim"] = resolve_hparam(
-            model_hparams, "last_dim", optuna_trial, 111,
-            lambda t: t.suggest_int("last_dim", 64, 256))
-
-        # Per-modality MLP depths and widths.
-        for prefix, default_dim, lower, upper in [
-            ("param", 88, 32, 256),
-            ("sc", 984, 128, 2048),
-            ("fc", 899, 128, 2048),
-            ("fcd", 5835, 128, 8192),
-        ]:
-            n_key = f"{prefix}_n_layers"
-            dims_key = f"{prefix}_hidden_dims"
-            model_hparams[n_key] = resolve_hparam(
-                model_hparams, n_key, optuna_trial, 1,
-                lambda t, k=n_key: t.suggest_int(k, 1, 4))
-            # Only draw the per-layer widths when the widths themselves are not pinned;
-            # drawing them and discarding them would pollute the trial's parameters.
-            if dims_key not in model_hparams:
-                hidden_dims = []
-                for i in range(model_hparams[n_key]):
-                    if optuna_trial is None:
-                        hidden_dims.append(default_dim)
-                    else:
-                        hidden_dims.append(
-                            optuna_trial.suggest_int(
-                                f"{prefix}_hidden_dim_layer_{i}", lower, upper
-                            )
-                        )
-                model_hparams[dims_key] = hidden_dims
-
-    def _build_branch(self, in_features, n_layers, hidden_dims, last_dim,
-                      use_layer_norm):
-        layers = []
-        for i in range(n_layers):
-            out_features = last_dim if i == n_layers - 1 else hidden_dims[i]
-            layers.append(nn.Linear(in_features, out_features))
-            layers.append(nn.ReLU())
-            layers.append(
-                nn.LayerNorm(out_features) if use_layer_norm
-                else nn.BatchNorm1d(out_features)
-            )
-            in_features = out_features
-        return nn.Sequential(*layers)
-
-    def _init_models(self):
-        h = self.hparams.model_hparams
-        last_dim = h["last_dim"]
-        use_ln = h.get("use_layer_norm", True)
-        self.param_emb = self._build_branch(
-            h["param_input_dim"], h["param_n_layers"], h["param_hidden_dims"],
-            last_dim, use_ln,
-        )
-        self.sc_emb = self._build_branch(
-            h["sc_input_dim"], h["sc_n_layers"], h["sc_hidden_dims"],
-            last_dim, use_ln,
-        )
-        self.fc_emb = self._build_branch(
-            h["fc_input_dim"], h["fc_n_layers"], h["fc_hidden_dims"],
-            last_dim, use_ln,
-        )
-        self.fcd_emb = self._build_branch(
-            h["fcd_input_dim"], h["fcd_n_layers"], h["fcd_hidden_dims"],
-            last_dim, use_ln,
-        )
-        self.output_fc_score = nn.Sequential(
-            nn.Linear(last_dim, h["fc_score_out_dim"]), nn.Sigmoid())
-        self.output_fcd_score = nn.Sequential(
-            nn.Linear(last_dim, h["fcd_score_out_dim"]), nn.Sigmoid())
-
-    def _init_metrics(self):
         self.corr_loss_corr = PearsonCorrCoef()
         self.l1_loss_corr = PearsonCorrCoef()
         self.ks_loss_corr = PearsonCorrCoef()
 
-    def forward(self, param_vectors, sc_dl, fc_dl, fcd_dl):
-        param_emb = self.param_emb(param_vectors)
-        sc_emb = self.sc_emb(sc_dl)
-        input_emb = param_emb + sc_emb
-        fc_emb = self.fc_emb(fc_dl)
-        fcd_emb = self.fcd_emb(fcd_dl)
-        corr_l1 = self.output_fc_score(input_emb + fc_emb)
-        ks = self.output_fcd_score(input_emb + fcd_emb)
-        return torch.cat((corr_l1, ks), dim=1)
-
-    def process_batch(self, batch):
-        (ds_idx, param_vector, sc_dl, fc_dl, fcd_dl), y = batch
-        y_hat = self(param_vector, sc_dl, fc_dl, fcd_dl)
-        return {"ds_idx": ds_idx, "y_hat": y_hat, "y": y}
+    def on_fit_start(self):
+        self.logger.log_hyperparams(get_log_hparams(self.hparams.model_hparams))
 
     def training_step(self, batch, batch_idx):
         res = self.process_batch(batch)
@@ -381,11 +245,11 @@ class LossPredictorMfm(LossPredictor):
 
 
 # --------------------------------------------------------------------------- #
-# Transformer cost predictor (default DELSSOME model — Fig. 9 of the paper)
+# Transformer cost predictor
 # --------------------------------------------------------------------------- #
-class MulModLossPredictorMfm(LossPredictorMfm):
+class MulModLossPredictorMfm(LossPredictor):
     """
-    Multimodal DELSSOME predictor (Fig. 9 of Zeng et al., 2026).
+    Multimodal DELSSOME cost predictor.
 
     For each ROI we concatenate a parameter embedding and a (G-scaled) SC
     embedding into a length-``d`` token; prepending a learned CLS token gives
@@ -423,7 +287,7 @@ class MulModLossPredictorMfm(LossPredictorMfm):
             model_hparams, "mlp_n_layers", optuna_trial, 1,
             lambda t: t.suggest_int("mlp_n_layers", 0, 3))
 
-        # As above: only draw the widths when they are not already pinned.
+        # Draw layer widths only when the caller has left them open.
         if "mlp_hidden" not in model_hparams:
             mlp_hidden = []
             for i in range(model_hparams["mlp_n_layers"]):

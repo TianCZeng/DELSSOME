@@ -183,7 +183,7 @@ def apply(ds_name,
         agg_seeds_num=agg_seeds_num,
     )
 
-    with_dl_stats = phase == "train"
+    with_dl_stats = phase == "train" and use_DELSSOME
     use_harmonized = group_type is not None
     if emp_stats is None:
         emp_stats = get_stats(ds_name=ds_name,

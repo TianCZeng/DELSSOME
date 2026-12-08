@@ -52,18 +52,6 @@ def get_target_dir(ds_name, target):
     return path
 
 
-def get_phase_dir(ds_name, target, phase):
-    path = os.path.join(get_target_dir(ds_name, target), phase)
-    os.makedirs(path, exist_ok=True)
-    return path
-
-
-def get_trial_dir(ds_name, target, phase, trial_idx):
-    path = os.path.join(get_phase_dir(ds_name, target, phase), f"trial{trial_idx}")
-    os.makedirs(path, exist_ok=True)
-    return path
-
-
 def get_run_dir(ds_name, target, phase, trial_idx, seed_idx, group_or_sub_id=None):
     """Returns ``<LOG_DIR>/<ds>/<target>/<phase>/trial<N>/seed<N>[/<sub_id>]``."""
     run_path = os.path.join(
@@ -94,7 +82,7 @@ def get_agg_seeds_range(agg_seeds_num, agg_seed_idx):
     """Map an aggregated-seed index to its underlying seed range + label.
 
     Useful when validation/test merge ``agg_seeds_num`` consecutive training
-    seeds into one parameter pool (paper Section 2.3).
+    seeds into one parameter pool.
     """
     agg_seeds_num = int(agg_seeds_num)
     agg_seed_idx = int(agg_seed_idx)
@@ -414,15 +402,7 @@ def get_emp_fcd_cdf(ds_name, group_or_sub_id, group_type, atlas="DK68",
 
 
 def get_dl_stats(stats):
-    """Pre-compute the DL-friendly vectorised versions of SC/FC and the FCD pdf.
-
-    Used by the DELSSOME cost predictor at training time and inside DELSSOME
-    CMA-ES (apply phase) at inference time.
-    """
-    N = stats["sc_mat"].shape[0]
-    upper_trig_mask = torch.triu(torch.ones(N, N, dtype=torch.bool), 1)
-    sc_dl = stats["sc_mat"][upper_trig_mask]   # [N*(N-1)/2]
-    fc_dl = stats["emp_fc"][upper_trig_mask]   # [N*(N-1)/2]
+    """Add the empirical FCD-PDF used in predictor training and scoring."""
     # FCD-PDF is approximated from the CDF: scale by 100 (paper convention).
     fcd_dl = torch.diff(
         stats["emp_fcd_cdf"].squeeze() * 100,
@@ -430,8 +410,6 @@ def get_dl_stats(stats):
         prepend=torch.as_tensor([0]),
     )
     assert fcd_dl.ndim == 1
-    stats["sc_dl"] = sc_dl
-    stats["fc_dl"] = fc_dl
     stats["fcd_dl"] = fcd_dl
     return stats
 
@@ -453,7 +431,7 @@ def build_stats_from_paths(fc_path, fcd_cdf_path, sc_path=None,
       * ``sc_euler`` — SC scaled by ``0.02 / max(SC)`` (used inside Euler integration).
       * ``emp_fc``, ``emp_fcd_cdf`` — empirical FC and FCD CDF.
       * Optional: ``myelin``, ``rsfc_gradient`` (parameterisation regressors).
-      * Optional: ``sc_dl``, ``fc_dl``, ``fcd_dl`` (DL-friendly vectorised form).
+      * Optional: ``fcd_dl`` (empirical FCD-PDF).
 
     ``sc_path`` / ``myelin_path`` / ``gradient_path`` may be None, in which case
     the group maps under ``GROUP_MAP_DIR`` are used (by default the bundled HCP-YA
@@ -642,19 +620,3 @@ def get_config(ds_name, atlas, group_or_sub_id=None, group_type=None,
         return config
     return apply_timing_to_config(config, row["TR"].values[0],
                                   row["scan_length"].values[0])
-
-
-# ========================================================================== #
-# Misc
-# ========================================================================== #
-def load_best_params(ds_name, target, phase, trial_idx, seed_idx,
-                     group_or_sub_id=None, agg_seeds_num=None):
-    """Load ``best_from_<phase>.pth`` if it exists, else ``None``."""
-    curr_phase_save_dir = get_curr_phase_save_dir(
-        ds_name, target, phase, trial_idx, seed_idx,
-        group_or_sub_id, agg_seeds_num,
-    )
-    best_params_file_path = get_best_params_file_path(phase, curr_phase_save_dir)
-    if not os.path.exists(best_params_file_path):
-        return None
-    return torch.load(best_params_file_path, map_location="cpu")

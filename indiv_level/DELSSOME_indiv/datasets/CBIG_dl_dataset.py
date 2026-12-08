@@ -14,10 +14,8 @@ The data flow is:
    * For every Euler-CMA-ES training epoch ``k``, open
      ``LOG_DIR/<ds>/indiv_Euler-pfic/train/trial1/seed1/<sub_id>/param_save_epoch<k>.pth``
      and emit one training sample per "child" (candidate parameter set):
-        - **input**:  ``(ds_idx, params, sc_euler, emp_fc, fcd_dl, G)`` for the
-          multimodal predictor or ``(ds_idx, param_vector, sc_dl, fc_dl, fcd_dl)``
-          for the MLP-only baseline. ``ds_idx`` is the dataset's position in
-          ``ds_names``; it labels the sample and is not a model input.
+        - **input**: ``(ds_idx, params, sc_euler, emp_fc, fcd_dl, G)``.
+          ``ds_idx`` identifies the dataset in ``ds_names`` for reporting.
         - **target**: ``[corr_loss, l1_loss, ks_loss]``.
 
 * Training samples from different datasets and epochs are interleaved so each
@@ -31,8 +29,6 @@ cache key embeds the dataset list and ``n_sample_per_phase``.
 import os
 import warnings
 import torch
-import numpy as np
-import matplotlib.pyplot as plt
 from lightning import LightningDataModule
 from torch.utils.data import DataLoader, Dataset
 
@@ -257,77 +253,14 @@ class DataModule(LightningDataModule):
 
 
 # --------------------------------------------------------------------------- #
-# MLP-only predictor (params, SC vec, FC vec, FCD pdf) -> 3 losses
-# --------------------------------------------------------------------------- #
-class PredictorDataset(ParamDataset):
-
-    @property
-    def cache_path_prefix(self):
-        return f"pred-{super().cache_path_prefix}"
-
-    def param_dict_to_data(self, ds_idx, param_dict, used_n_children, emp_stats):
-        data, targets = [], []
-        sc_dl = emp_stats["sc_dl"]
-        fc_dl = emp_stats["fc_dl"]
-        fcd_dl = emp_stats["fcd_dl"]
-        for i, child_idx in enumerate(
-                param_dict["valid_param_indices"][:used_n_children]):
-            param_vector = param_dict["parameter"][:, child_idx].to(self.default_dtype)
-            data.append((ds_idx, param_vector, sc_dl, fc_dl, fcd_dl))
-            corr_loss = param_dict["corr_loss"][i]
-            l1_loss = param_dict["l1_loss"][i]
-            ks_loss = param_dict["ks_loss"][i]
-            targets.append(torch.tensor([corr_loss, l1_loss, ks_loss],
-                                        dtype=self.default_dtype))
-        return data, targets
-
-    def plot_dist(self):
-        targets = np.array(self.targets)
-        loss_types = ["corr_loss", "l1_loss", "ks_loss"]
-        colors = ["blue", "green", "orange", "purple"]
-        fig, axes = plt.subplots(2, 2, figsize=(10, 8))
-        axes = axes.flatten()
-        for i, (loss_type, color) in enumerate(zip(loss_types, colors)):
-            axes[i].hist(targets[:, i], bins=30, color=color,
-                         alpha=0.7, edgecolor="black")
-            axes[i].set_title(loss_type)
-            axes[i].set_xlabel("Loss")
-            axes[i].set_ylabel("Frequency")
-            axes[i].grid(True)
-        axes[3].hist(np.sum(targets, axis=1), bins=30, color=colors[3],
-                     alpha=0.7, edgecolor="black")
-        axes[3].set_title("Total Loss")
-        plt.tight_layout()
-        plt.show()
-
-
-class IndivPredDataset(PredictorDataset):
-
-    def _get_list_file_path(self, ds):
-        return os.path.join(LOG_DIR, ds, "train_indiv_DELSSOME-pfic",
-                            self.phase, "sub_list.txt")
-
-    def _get_param_folder(self, ds, group_or_sub_id):
-        return get_run_dir(ds, "indiv_Euler-pfic", "train", "1", "1",
-                           group_or_sub_id)
-
-
-class IndivPredDataModule(DataModule):
-
-    @property
-    def ds_class(self):
-        return IndivPredDataset
-
-
-# --------------------------------------------------------------------------- #
 # Multimodal (transformer) predictor
 #   inputs: (ds_idx, params[N,3], sc_euler[N,N], emp_fc[N,N], fcd_dl[bins], G)
 # --------------------------------------------------------------------------- #
-class MulModPredDs(PredictorDataset):
+class MulModPredDs(ParamDataset):
 
     @property
     def cache_path_prefix(self):
-        return f"multimodal-{super().cache_path_prefix}"
+        return f"multimodal-pred-{super().cache_path_prefix}"
 
     def param_dict_to_data(self, ds_idx, param_dict, used_n_children, emp_stats):
         data, targets = [], []

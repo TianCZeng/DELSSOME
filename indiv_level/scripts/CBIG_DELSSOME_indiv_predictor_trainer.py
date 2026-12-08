@@ -22,8 +22,8 @@ fit to reproduce::
         --model-hparams ../replication/indiv_level/config/published_hparams.json
 
 A cost predictor is specific to a parcellation and FCD binning, so this is only
-worth running for a large cohort on a new atlas -- see ``../README.md`` section 6
-for the full three-step recipe. For fewer than ~20 subjects, skip the predictor
+worth running for a large cohort on a new atlas. See “Training your own predictor”
+in ``indiv_level/README.md``. For fewer than ~20 subjects, skip the predictor
 and run ``CBIG_DELSSOME_indiv_estimate_EI.py`` with pure Euler integration.
 
 Usage (a small, fast configuration)::
@@ -45,6 +45,7 @@ from lightning import seed_everything
 
 from DELSSOME_indiv.CBIG_file_utils import get_run_dir
 from DELSSOME_indiv.CBIG_dl_train_utils import (
+    PREDICTOR_MODEL_TYPE,
     walltime_to_seconds,
     config_gpu,
     find_best_checkpoint,
@@ -59,10 +60,7 @@ def build_parser():
     p = argparse.ArgumentParser(description="Train the DELSSOME cost predictor.")
     p.add_argument("--trial", type=int, required=True)
     p.add_argument("--seed", type=int, required=True, help="Lightning + Optuna seed; also indexes the log folder.")
-    p.add_argument("--model-type",
-                   default="pfic-indiv-pred-multimodal",
-                   help="'pfic-indiv-pred-multimodal' (default, transformer) "
-                   "or 'pfic-indiv-pred' (MLP-only baseline).")
+    p.add_argument("--model-type", choices=[PREDICTOR_MODEL_TYPE], default=PREDICTOR_MODEL_TYPE)
     p.add_argument("--max-epochs", type=int, default=15)
     p.add_argument("--n-trials", type=int, default=2,
                    help="Number of Optuna trials. 0 trains once with the hyper-parameters "

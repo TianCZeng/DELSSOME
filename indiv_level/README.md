@@ -8,7 +8,7 @@ Paths in prose are relative to the repository root; commands are run from `indiv
 
 This is the individual-level half of the release. The group-level pipeline, which fits *group-averaged* FC and FCD CDF and also covers the pMFM and Hopf models, is in [../group_level/](../group_level/).
 
-**Scope**: only the pFIC model (Deco et al., 2014, parameterised as in Zhang et al., 2024) and only **DK68** — the 68 cortical regions of the Desikan–Killiany atlas. Hopf and MFM-2013 work with the same architecture (paper Section 2.5) but are omitted here for clarity. Unlike the original pFIC release, no GPU is required: the pipeline runs on CPU and uses a GPU automatically when one is visible.
+**Scope**: only the pFIC model (Deco et al., 2014, parameterised as in Zhang et al., 2024) and only **DK68** — the 68 cortical regions of the Desikan–Killiany atlas. Unlike the original pFIC release, no GPU is required: the pipeline runs on CPU and uses a GPU automatically when one is visible.
 
 ---
 
@@ -148,7 +148,7 @@ CMA-ES runs in three stages per participant:
 | `val` | Re-scores the per-epoch winners at the validation step size | always Euler |
 | `test` | Re-simulates the single best parameter set at a finer step size, and reads off the E/I ratio | always Euler |
 
-`--delssome-ckpt` does not change the CMA-ES search itself. It changes how each candidate parameter set is **evaluated**: instead of Euler-integrating the circuit model to obtain simulated FC and FCD and then scoring them, the predictor returns the FC+FCD cost in one forward pass. Only the `train` stage uses it — validation and test still evaluate by Euler simulation (paper Sec. 4.2), so the E/I ratio you read off is never a neural-network estimate, and a predictor that transfers poorly costs you search efficiency rather than correctness.
+`--delssome-ckpt` does not change the CMA-ES search itself. It changes how each candidate parameter set is **evaluated**: instead of Euler-integrating the circuit model to obtain simulated FC and FCD and then scoring them, the predictor returns the FC+FCD cost in one forward pass. Only the `train` stage uses it — validation and test still evaluate by Euler simulation, so the E/I ratio you read off is never a neural-network estimate, and a predictor that transfers poorly costs you search efficiency rather than correctness.
 
 DELSSOME therefore does not make this interactive. Budget minutes to hours per participant either way, dominated by the test stage: its Euler step size `dt_test` is 10× finer than the `dt_train` used during the search, so each test simulation costs 10× more steps.
 
@@ -276,11 +276,11 @@ indiv_level/
 │   ├── CBIG_constants.py        <- paths + atlas constants
 │   ├── CBIG_file_utils.py       <- path builders, config loading, empirical-data loaders
 │   ├── CBIG_FC_FCD_utils.py     <- FC, FCD, and the KS / L1 / corr cost components
-│   ├── CBIG_misc_utils.py       <- correlation / parameterisation helpers, torch defaults
+│   ├── CBIG_misc_utils.py       <- correlation helpers and torch defaults
 │   ├── CBIG_dl_train_utils.py   <- Optuna + Lightning plumbing
 │   ├── models/
 │   │   ├── CBIG_dynamic_model.py       <- pFIC: Euler integration + Balloon-Windkessel
-│   │   └── CBIG_DELSSOME_predictor.py  <- the transformer cost predictor (paper Fig. 9)
+│   │   └── CBIG_DELSSOME_predictor.py  <- the transformer cost predictor
 │   ├── datasets/CBIG_dl_dataset.py     <- DataModules over per-subject Euler dumps
 │   └── optimizers/CBIG_cmaes.py        <- CmaesTrainer / ModelValidator / ModelTester
 ├── configs/model/pfic/DK68/indiv/
@@ -294,6 +294,6 @@ Implementation notes:
 
 - **No hard-coded paths.** Everything derives from the `DELSSOME_*` environment variables, which default to locations under `indiv_level/`.
 - **Extending to other circuit models**: register a class in `DELSSOME_indiv.models.CBIG_dynamic_model.AVAIL_MODELS`.
-- **No ComBat harmonisation**: this release works directly with raw per-subject FC/FCD; harmonisation happens inside GAMLSS via the `random(site_scanner)` term (paper Sec. 2.7).
-- **No firing-rate gate and no within-range classifier**: following the paper (Sec. 4.2), the FC+FCD cost is the sole selection criterion.
+- **No ComBat harmonisation**: this release works directly with raw per-subject FC/FCD; harmonisation happens inside GAMLSS via the `random(site_scanner)` term.
+- CMA-ES ranks valid candidates by their total FC+FCD cost.
 

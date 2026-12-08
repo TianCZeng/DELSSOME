@@ -21,6 +21,7 @@ Example::
 import argparse
 import os
 from DELSSOME_indiv.CBIG_dl_train_utils import (
+    PREDICTOR_MODEL_TYPE,
     test,
     get_n_sample_per_phase,
     config_gpu,
@@ -36,7 +37,7 @@ def build_parser():
         required=True,
         help="Path to a Lightning .ckpt produced by "
         "CBIG_DELSSOME_indiv_predictor_trainer.py.")
-    p.add_argument("--model-type", default="pfic-indiv-pred-multimodal")
+    p.add_argument("--model-type", choices=[PREDICTOR_MODEL_TYPE], default=PREDICTOR_MODEL_TYPE)
     p.add_argument("--trial", type=int, default=1)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--batch-size", type=int, default=2048)
